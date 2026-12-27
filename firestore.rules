@@ -78,7 +78,8 @@ service cloud.firestore {
     // Document ID format: {userId}_{projectId}
     // -----------------------------------------
     match /bookmarks/{bookmarkId} {
-      allow read: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow get: if isSignedIn() && bookmarkId.matches('^' + request.auth.uid + '_.*');
+      allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
       allow create: if isSignedIn()
         && request.resource.data.userId == request.auth.uid
         && isNonEmptyString(request.resource.data.projectId, 120);
@@ -112,7 +113,10 @@ service cloud.firestore {
     // Document ID format: {opportunityId}_{requesterId}
     // -----------------------------------------
     match /collaborationRequests/{requestId} {
-      allow read: if isSignedIn()
+      allow get: if isSignedIn()
+        && (requestId.matches('.*_' + request.auth.uid + '$')
+            || (resource != null && resource.data.opportunityOwnerId == request.auth.uid));
+      allow list: if isSignedIn()
         && (resource.data.requesterId == request.auth.uid
             || resource.data.opportunityOwnerId == request.auth.uid);
       allow create: if isSignedIn()
