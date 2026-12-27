@@ -1,0 +1,164 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isNonEmptyString(val, maxLen) {
+      return val is string && val.size() > 0 && val.size() <= maxLen;
+    }
+
+    function isOptionalString(val, maxLen) {
+      return val == null || (val is string && val.size() <= maxLen);
+    }
+
+    function isValidHttpUrl(val) {
+      return val == null || val == '' || (val is string && val.matches('^https?://.*') && val.size() <= 500);
+    }
+
+    // -----------------------------------------
+    // USERS (public portfolio profiles)
+    // -----------------------------------------
+    match /users/{userId} {
+      allow read: if true;
+      allow create: if isOwner(userId)
+        && request.resource.data.uid == userId
+        && isNonEmptyString(request.resource.data.displayName, 100)
+        && isOptionalString(request.resource.data.college, 150)
+        && isOptionalString(request.resource.data.course, 150)
+        && isOptionalString(request.resource.data.bio, 1000)
+        && !('password' in request.resource.data)
+        && !('passwordHash' in request.resource.data);
+      allow update: if isOwner(userId)
+        && request.resource.data.uid == resource.data.uid
+        && isNonEmptyString(request.resource.data.displayName, 100)
+        && isOptionalString(request.resource.data.college, 150)
+        && isOptionalString(request.resource.data.course, 150)
+        && isOptionalString(request.resource.data.bio, 1000)
+        && isValidHttpUrl(request.resource.data.githubUrl)
+        && isValidHttpUrl(request.resource.data.linkedinUrl)
+        && isValidHttpUrl(request.resource.data.portfolioUrl)
+        && !('password' in request.resource.data)
+        && !('passwordHash' in request.resource.data);
+      allow delete: if isOwner(userId);
+    }
+
+    // -----------------------------------------
+    // PROJECTS (public showcase, owner edits)
+    // -----------------------------------------
+    match /projects/{projectId} {
+      allow read: if true;
+      allow create: if isSignedIn()
+        && request.resource.data.ownerId == request.auth.uid
+        && isNonEmptyString(request.resource.data.title, 120)
+        && isNonEmptyString(request.resource.data.shortDescription, 300)
+        && isNonEmptyString(request.resource.data.fullDescription, 5000)
+        && isNonEmptyString(request.resource.data.category, 80)
+        && request.resource.data.technologies is list
+        && isValidHttpUrl(request.resource.data.githubUrl)
+        && isValidHttpUrl(request.resource.data.liveDemoUrl);
+      allow update: if isOwner(resource.data.ownerId)
+        && request.resource.data.ownerId == resource.data.ownerId
+        && isNonEmptyString(request.resource.data.title, 120)
+        && isNonEmptyString(request.resource.data.shortDescription, 300)
+        && isNonEmptyString(request.resource.data.fullDescription, 5000)
+        && isValidHttpUrl(request.resource.data.githubUrl)
+        && isValidHttpUrl(request.resource.data.liveDemoUrl);
+      allow delete: if isOwner(resource.data.ownerId);
+    }
+
+    // -----------------------------------------
+    // BOOKMARKS (strictly private per user)
+    // Document ID format: {userId}_{projectId}
+    // -----------------------------------------
+    match /bookmarks/{bookmarkId} {
+      allow read: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow create: if isSignedIn()
+        && request.resource.data.userId == request.auth.uid
+        && isNonEmptyString(request.resource.data.projectId, 120);
+      allow delete: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow update: if false;
+    }
+
+    // -----------------------------------------
+    // COLLABORATION POSTS (public browse)
+    // -----------------------------------------
+    match /collaborationPosts/{postId} {
+      allow read: if true;
+      allow create: if isSignedIn()
+        && request.resource.data.ownerId == request.auth.uid
+        && isNonEmptyString(request.resource.data.title, 120)
+        && isNonEmptyString(request.resource.data.description, 3000)
+        && isNonEmptyString(request.resource.data.category, 80)
+        && request.resource.data.requiredSkills is list
+        && request.resource.data.teamSize is number
+        && request.resource.data.teamSize >= 1
+        && request.resource.data.teamSize <= 20
+        && request.resource.data.status in ['open', 'closed'];
+      allow update: if isOwner(resource.data.ownerId)
+        && request.resource.data.ownerId == resource.data.ownerId
+        && request.resource.data.status in ['open', 'closed'];
+      allow delete: if isOwner(resource.data.ownerId);
+    }
+
+    // -----------------------------------------
+    // COLLABORATION REQUESTS (private to sender & owner)
+    // Document ID format: {opportunityId}_{requesterId}
+    // -----------------------------------------
+    match /collaborationRequests/{requestId} {
+      allow read: if isSignedIn()
+        && (resource.data.requesterId == request.auth.uid
+            || resource.data.opportunityOwnerId == request.auth.uid);
+      allow create: if isSignedIn()
+        && request.resource.data.requesterId == request.auth.uid
+        && request.resource.data.requesterId != request.resource.data.opportunityOwnerId
+        && request.resource.data.status == 'pending'
+        && isNonEmptyString(request.resource.data.opportunityId, 120)
+        && isNonEmptyString(request.resource.data.opportunityOwnerId, 120)
+        && isOptionalString(request.resource.data.message, 1000);
+      allow update: if isSignedIn()
+        && resource.data.opportunityOwnerId == request.auth.uid
+        && request.resource.data.requesterId == resource.data.requesterId
+        && request.resource.data.opportunityId == resource.data.opportunityId
+        && request.resource.data.opportunityOwnerId == resource.data.opportunityOwnerId
+        && request.resource.data.status in ['accepted', 'rejected'];
+      allow delete: if isSignedIn()
+        && resource.data.requesterId == request.auth.uid
+        && resource.data.status == 'pending';
+    }
+
+    // -----------------------------------------
+    // NOTIFICATIONS (strictly private to recipient)
+    // -----------------------------------------
+    match /notifications/{notificationId} {
+      allow read: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow create: if isSignedIn()
+        && request.resource.data.actorId == request.auth.uid
+        && request.resource.data.userId != request.auth.uid
+        && request.resource.data.read == false
+        && isNonEmptyString(request.resource.data.title, 120)
+        && isNonEmptyString(request.resource.data.message, 500);
+      allow update: if isSignedIn()
+        && resource.data.userId == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read']);
+      allow delete: if isSignedIn() && resource.data.userId == request.auth.uid;
+    }
+
+    // -----------------------------------------
+    // FEEDBACK / CONTACT MESSAGES (write-only for public)
+    // -----------------------------------------
+    match /feedback/{feedbackId} {
+      allow create: if isNonEmptyString(request.resource.data.name, 100)
+        && isNonEmptyString(request.resource.data.email, 150)
+        && isNonEmptyString(request.resource.data.subject, 150)
+        && isNonEmptyString(request.resource.data.message, 2000);
+      allow read, update, delete: if false;
+    }
+  }
+}
