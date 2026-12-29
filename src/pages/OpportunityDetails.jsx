@@ -4,14 +4,17 @@ import {
   ArrowLeft,
   Calendar,
   Check,
+  Edit3,
   Lock,
   Send,
+  Trash2,
   Users,
   X,
 } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
 import {
   createJoinRequest,
+  deleteJoinRequest,
   getMyRequestForOpportunity,
   getOpportunityById,
   getRequestsForOpportunity,
@@ -83,9 +86,31 @@ export default function OpportunityDetails() {
       const created = await createJoinRequest(opportunity, user, message)
       setMyRequest(created)
       setMessage('')
-      setSuccess('Your request to join has been sent! The owner has been notified.')
+      setSuccess(
+        created.notificationSent
+          ? 'Your request to join has been sent! The owner has been notified.'
+          : 'Your request to join has been sent! (In-app notification could not be delivered right now.)'
+      )
     } catch (err) {
       setError(err.message || 'Could not send join request.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleWithdraw = async () => {
+    if (!myRequest || myRequest.status !== 'pending') return
+    const ok = window.confirm('Withdraw your pending join request?')
+    if (!ok) return
+    setBusy(true)
+    setError('')
+    setSuccess('')
+    try {
+      await deleteJoinRequest(myRequest.id, user.uid)
+      setMyRequest(null)
+      setSuccess('Your join request has been withdrawn.')
+    } catch (err) {
+      setError(err.message || 'Could not withdraw your request.')
     } finally {
       setBusy(false)
     }
@@ -98,10 +123,13 @@ export default function OpportunityDetails() {
     try {
       const updated = await respondToRequest(req, action, user)
       setRequests((prev) => prev.map((r) => (r.id === updated.id ? updated : r)))
+      const notifNote = updated.notificationSent
+        ? 'and sent them a notification.'
+        : '(status saved, but in-app notification could not be delivered).'
       setSuccess(
         action === 'accepted'
-          ? `Accepted ${req.requesterName}'s request and sent them a notification.`
-          : `Declined ${req.requesterName}'s request and sent them a notification.`
+          ? `Accepted ${req.requesterName}'s request ${notifNote}`
+          : `Declined ${req.requesterName}'s request ${notifNote}`
       )
     } catch (err) {
       setError(err.message || 'Could not update request.')
@@ -318,6 +346,10 @@ export default function OpportunityDetails() {
             {isOwner ? (
               <div className="card form-grid" style={{ gap: 10 }}>
                 <h3 style={{ fontSize: '1rem' }}>Manage Opportunity</h3>
+                <Link to={`/teammates/${opportunity.id}/edit`} className="btn btn-primary btn-full">
+                  <Edit3 size={15} />
+                  Edit Opportunity
+                </Link>
                 <button
                   type="button"
                   className="btn btn-secondary btn-full"
@@ -343,9 +375,21 @@ export default function OpportunityDetails() {
                   Status: {myRequest.status}
                 </span>
                 <p className="text-sm text-muted mt-2">
-                  You have already sent a request for this opportunity. Duplicate requests are not
-                  allowed.
+                  {myRequest.status === 'pending'
+                    ? 'Your request is waiting for the owner to respond. You can withdraw it anytime while pending.'
+                    : 'This request has already been reviewed by the opportunity owner.'}
                 </p>
+                {myRequest.status === 'pending' && (
+                  <button
+                    type="button"
+                    className="btn btn-danger-outline btn-sm btn-full mt-3"
+                    onClick={handleWithdraw}
+                    disabled={busy}
+                  >
+                    <Trash2 size={14} />
+                    Withdraw Request
+                  </button>
+                )}
               </div>
             ) : opportunity.status !== 'open' ? (
               <div className="card">

@@ -13,6 +13,7 @@ const CreateProject = lazy(() => import('./pages/CreateProject'))
 const EditProject = lazy(() => import('./pages/EditProject'))
 const FindTeammates = lazy(() => import('./pages/FindTeammates'))
 const CreateOpportunity = lazy(() => import('./pages/CreateOpportunity'))
+const EditOpportunity = lazy(() => import('./pages/EditOpportunity'))
 const OpportunityDetails = lazy(() => import('./pages/OpportunityDetails'))
 const Profile = lazy(() => import('./pages/Profile'))
 const EditProfile = lazy(() => import('./pages/EditProfile'))
@@ -74,6 +75,14 @@ export default function App() {
                 }
               />
               <Route path="/teammates/:opportunityId" element={<OpportunityDetails />} />
+              <Route
+                path="/teammates/:opportunityId/edit"
+                element={
+                  <ProtectedRoute>
+                    <EditOpportunity />
+                  </ProtectedRoute>
+                }
+              />
 
               <Route
                 path="/profile/edit"

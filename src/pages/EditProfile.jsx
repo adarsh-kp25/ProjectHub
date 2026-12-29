@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { AlertCircle, CheckCircle2, Upload } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
@@ -11,6 +11,9 @@ import TagInput from '../components/TagInput'
 export default function EditProfile() {
   const { user, profile, updateProfile } = useAuth()
   const navigate = useNavigate()
+
+  const hydratedRef = useRef(false)
+  const blobUrlRef = useRef(null)
 
   const [displayName, setDisplayName] = useState(profile?.displayName || user?.displayName || '')
   const [college, setCollege] = useState(profile?.college || '')
@@ -29,6 +32,34 @@ export default function EditProfile() {
   const [saved, setSaved] = useState(false)
   const [submitting, setSubmitting] = useState(false)
 
+  // Sync form state once profile finishes loading (e.g., direct refresh on /profile/edit)
+  useEffect(() => {
+    if (!profile || hydratedRef.current) return
+    hydratedRef.current = true
+    setDisplayName(profile.displayName || user?.displayName || '')
+    setCollege(profile.college || '')
+    setCourse(profile.course || '')
+    setBio(profile.bio || '')
+    setSkills(Array.isArray(profile.skills) ? profile.skills : [])
+    setInterests(Array.isArray(profile.interests) ? profile.interests : [])
+    setGithubUrl(profile.githubUrl || '')
+    setLinkedinUrl(profile.linkedinUrl || '')
+    setPortfolioUrl(profile.portfolioUrl || '')
+    if (!blobUrlRef.current) {
+      setPhotoPreview(profile.photoURL || user?.photoURL || '')
+    }
+  }, [profile, user?.displayName, user?.photoURL])
+
+  // Revoke any object URL created for local preview
+  useEffect(() => {
+    return () => {
+      if (blobUrlRef.current) {
+        URL.revokeObjectURL(blobUrlRef.current)
+        blobUrlRef.current = null
+      }
+    }
+  }, [])
+
   const handlePhotoChange = (e) => {
     const file = e.target.files?.[0]
     if (!file) return
@@ -37,9 +68,14 @@ export default function EditProfile() {
       setErrors((prev) => ({ ...prev, photo: check.error }))
       return
     }
+    if (blobUrlRef.current) {
+      URL.revokeObjectURL(blobUrlRef.current)
+    }
+    const nextUrl = URL.createObjectURL(file)
+    blobUrlRef.current = nextUrl
     setErrors((prev) => ({ ...prev, photo: undefined }))
     setPhotoFile(file)
-    setPhotoPreview(URL.createObjectURL(file))
+    setPhotoPreview(nextUrl)
   }
 
   const validate = () => {
@@ -88,6 +124,7 @@ export default function EditProfile() {
         portfolioUrl: portfolioUrl.trim(),
         photoURL,
       })
+      setPhotoFile(null)
       setSaved(true)
     } catch (err) {
       setFormError(err.message || 'Could not save profile changes.')
@@ -120,7 +157,7 @@ export default function EditProfile() {
           {saved && (
             <div className="alert alert-success" role="status">
               <CheckCircle2 size={18} />
-              <span>Profile saved successfully!</span>
+              <span>Profile saved and synced across your projects and posts!</span>
             </div>
           )}
 
@@ -131,7 +168,11 @@ export default function EditProfile() {
             <div className="flex-row flex-wrap" style={{ gap: 16 }}>
               <Avatar name={displayName} src={photoPreview} size="lg" />
               <div style={{ flex: 1, minWidth: 220 }}>
-                <label className="btn btn-secondary btn-sm" htmlFor="prof-photo" style={{ cursor: 'pointer' }}>
+                <label
+                  className="btn btn-secondary btn-sm"
+                  htmlFor="prof-photo"
+                  style={{ cursor: 'pointer' }}
+                >
                   <Upload size={15} />
                   Choose Image
                 </label>

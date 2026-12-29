@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { AlertCircle, Upload } from 'lucide-react'
 import { PROJECT_CATEGORIES, PROJECT_STATUSES, SUGGESTED_SKILLS } from '../constants/projectOptions'
 import { isValidHttpUrl, validateImageFile } from '../utils/validators'
@@ -24,8 +24,18 @@ export default function ProjectForm({
   const [liveDemoUrl, setLiveDemoUrl] = useState(initialValues?.liveDemoUrl || '')
   const [coverFile, setCoverFile] = useState(null)
   const [coverPreview, setCoverPreview] = useState(initialValues?.coverImage || '')
+  const blobUrlRef = useRef(null)
   const [errors, setErrors] = useState({})
   const [formError, setFormError] = useState('')
+
+  useEffect(() => {
+    return () => {
+      if (blobUrlRef.current) {
+        URL.revokeObjectURL(blobUrlRef.current)
+        blobUrlRef.current = null
+      }
+    }
+  }, [])
 
   const handleFileChange = (e) => {
     const file = e.target.files?.[0]
@@ -35,9 +45,14 @@ export default function ProjectForm({
       setErrors((prev) => ({ ...prev, coverImage: check.error }))
       return
     }
+    if (blobUrlRef.current) {
+      URL.revokeObjectURL(blobUrlRef.current)
+    }
+    const nextUrl = URL.createObjectURL(file)
+    blobUrlRef.current = nextUrl
     setErrors((prev) => ({ ...prev, coverImage: undefined }))
     setCoverFile(file)
-    setCoverPreview(URL.createObjectURL(file))
+    setCoverPreview(nextUrl)
   }
 
   const validate = () => {

@@ -19,6 +19,7 @@ import {
   getProjectsByOwner,
 } from '../services/projectService'
 import {
+  deleteJoinRequest,
   deleteOpportunity,
   getOpportunitiesByOwner,
   getReceivedRequests,
@@ -108,9 +109,27 @@ export default function Dashboard() {
     try {
       const updated = await respondToRequest(req, action, user)
       setReceivedRequests((prev) => prev.map((r) => (r.id === updated.id ? updated : r)))
-      setSuccess(`Request from ${req.requesterName} marked as ${action}.`)
+      setSuccess(
+        updated.notificationSent
+          ? `Request from ${req.requesterName} marked as ${action} and they were notified.`
+          : `Request from ${req.requesterName} marked as ${action} (notification could not be delivered).`
+      )
     } catch (err) {
       setError(err.message || 'Failed to respond to request.')
+    }
+  }
+
+  const handleWithdrawSent = async (req) => {
+    const ok = window.confirm(`Withdraw your pending request for "${req.opportunityTitle}"?`)
+    if (!ok) return
+    setError('')
+    setSuccess('')
+    try {
+      await deleteJoinRequest(req.id, user.uid)
+      setSentRequests((prev) => prev.filter((r) => r.id !== req.id))
+      setSuccess(`Withdrew your request for "${req.opportunityTitle}".`)
+    } catch (err) {
+      setError(err.message || 'Failed to withdraw request.')
     }
   }
 
@@ -320,9 +339,13 @@ export default function Dashboard() {
                       {opp.category} · {opp.teamSize} teammate{opp.teamSize === 1 ? '' : 's'} needed
                     </p>
                   </div>
-                  <div className="flex-row">
+                  <div className="flex-row flex-wrap">
                     <Link to={`/teammates/${opp.id}`} className="btn btn-secondary btn-sm">
                       Manage
+                    </Link>
+                    <Link to={`/teammates/${opp.id}/edit`} className="btn btn-secondary btn-sm">
+                      <Edit3 size={14} />
+                      Edit
                     </Link>
                     <button
                       type="button"
@@ -419,17 +442,29 @@ export default function Dashboard() {
                     </Link>
                     <p className="text-muted text-sm mt-2">Sent {formatDate(req.createdAt)}</p>
                   </div>
-                  <span
-                    className={`badge ${
-                      req.status === 'accepted'
-                        ? 'badge-success'
-                        : req.status === 'rejected'
-                        ? 'badge-error'
-                        : 'badge-warning'
-                    }`}
-                  >
-                    {req.status}
-                  </span>
+                  <div className="flex-row">
+                    <span
+                      className={`badge ${
+                        req.status === 'accepted'
+                          ? 'badge-success'
+                          : req.status === 'rejected'
+                          ? 'badge-error'
+                          : 'badge-warning'
+                      }`}
+                    >
+                      {req.status}
+                    </span>
+                    {req.status === 'pending' && (
+                      <button
+                        type="button"
+                        className="btn btn-danger-outline btn-sm"
+                        onClick={() => handleWithdrawSent(req)}
+                      >
+                        <Trash2 size={14} />
+                        Withdraw
+                      </button>
+                    )}
+                  </div>
                 </div>
               ))}
             </div>

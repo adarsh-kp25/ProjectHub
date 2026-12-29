@@ -15,9 +15,21 @@ import { readDemoDb, writeDemoDb, generateDemoId } from './demoStore'
 import { toMillis } from '../utils/validators'
 
 const DEMO_NOTIFY_EVENT = 'projecthub_notifications_updated'
+const ALLOWED_TYPES = [
+  'collaboration_request',
+  'request_accepted',
+  'request_rejected',
+  'project_activity',
+]
 
 function emitDemoNotificationUpdate() {
   window.dispatchEvent(new Event(DEMO_NOTIFY_EVENT))
+}
+
+function sanitizeInternalLink(link) {
+  const value = String(link || '/notifications').trim()
+  if (/^\/[a-zA-Z0-9/_-]*$/.test(value)) return value
+  return '/notifications'
 }
 
 export async function getUserNotifications(userId) {
@@ -72,16 +84,26 @@ export function subscribeToNotifications(userId, callback) {
   return () => window.removeEventListener(DEMO_NOTIFY_EVENT, loadDemo)
 }
 
-export async function createNotification({ userId, actorId, type, title, message, link = '/notifications' }) {
-  if (!userId || userId === actorId) return null
+export async function createNotification({
+  userId,
+  actorId,
+  type,
+  title,
+  message,
+  link = '/notifications',
+}) {
+  if (!userId || userId === actorId) {
+    return { sent: false, reason: 'skipped' }
+  }
 
+  const safeType = ALLOWED_TYPES.includes(type) ? type : 'project_activity'
   const payload = {
     userId,
     actorId: actorId || '',
-    type: type || 'activity',
-    title: String(title || '').slice(0, 120),
-    message: String(message || '').slice(0, 500),
-    link,
+    type: safeType,
+    title: String(title || '').trim().slice(0, 120),
+    message: String(message || '').trim().slice(0, 500),
+    link: sanitizeInternalLink(link),
     read: false,
   }
 
@@ -91,22 +113,26 @@ export async function createNotification({ userId, actorId, type, title, message
         ...payload,
         createdAt: serverTimestamp(),
       })
-      return { id: ref.id, ...payload }
-    } catch {
-      return null
+      return { sent: true, id: ref.id }
+    } catch (error) {
+      return { sent: false, error: error?.message || 'Could not deliver notification.' }
     }
   }
 
-  const demo = readDemoDb()
-  const record = {
-    id: generateDemoId('notif'),
-    ...payload,
-    createdAt: new Date().toISOString(),
+  try {
+    const demo = readDemoDb()
+    const record = {
+      id: generateDemoId('notif'),
+      ...payload,
+      createdAt: new Date().toISOString(),
+    }
+    demo.notifications.unshift(record)
+    writeDemoDb(demo)
+    emitDemoNotificationUpdate()
+    return { sent: true, id: record.id }
+  } catch (error) {
+    return { sent: false, error: error?.message || 'Could not deliver notification.' }
   }
-  demo.notifications.unshift(record)
-  writeDemoDb(demo)
-  emitDemoNotificationUpdate()
-  return record
 }
 
 export async function markNotificationRead(notificationId, userId) {

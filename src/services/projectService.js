@@ -14,6 +14,7 @@ import {
 } from 'firebase/firestore'
 import { db, isFirebaseConfigured } from './firebase'
 import { readDemoDb, writeDemoDb, generateDemoId } from './demoStore'
+import { deleteStorageFileByUrl } from './storageService'
 import { normalizeUrl, toMillis } from '../utils/validators'
 
 export async function getProjects() {
@@ -109,6 +110,8 @@ export async function updateProject(projectId, data, currentUserId) {
     throw new Error('You do not have permission to edit this project.')
   }
 
+  const nextCoverImage = data.coverImage !== undefined ? data.coverImage : existing.coverImage || ''
+
   const updates = {
     title: String(data.title || '').trim(),
     shortDescription: String(data.shortDescription || '').trim(),
@@ -118,12 +121,11 @@ export async function updateProject(projectId, data, currentUserId) {
     category: String(data.category || '').trim(),
     technologies: Array.isArray(data.technologies) ? data.technologies : [],
     status: data.status || existing.status || 'completed',
+    coverImage: nextCoverImage,
     githubUrl: normalizeUrl(data.githubUrl),
     liveDemoUrl: normalizeUrl(data.liveDemoUrl),
-  }
-
-  if (data.coverImage !== undefined) {
-    updates.coverImage = data.coverImage
+    ownerName: existing.ownerName || 'Student Creator',
+    ownerPhoto: existing.ownerPhoto || '',
   }
 
   if (isFirebaseConfigured && db) {
@@ -131,6 +133,9 @@ export async function updateProject(projectId, data, currentUserId) {
       ...updates,
       updatedAt: serverTimestamp(),
     })
+    if (existing.coverImage && existing.coverImage !== nextCoverImage) {
+      await deleteStorageFileByUrl(existing.coverImage)
+    }
     return getProjectById(projectId)
   }
 
@@ -157,6 +162,16 @@ export async function deleteProject(projectId, currentUserId) {
 
   if (isFirebaseConfigured && db) {
     await deleteDoc(doc(db, 'projects', projectId))
+
+    // Best-effort cleanup: remove cover image from Storage and owner's own bookmark
+    if (existing.coverImage) {
+      await deleteStorageFileByUrl(existing.coverImage)
+    }
+    try {
+      await deleteDoc(doc(db, 'bookmarks', `${currentUserId}_${projectId}`))
+    } catch {
+      // Bookmark may not exist for the owner
+    }
     return true
   }
 
@@ -189,6 +204,17 @@ export async function getBookmarkedProjects(userId) {
   if (!ids.length) return []
 
   const results = await Promise.all(ids.map((id) => getProjectById(id)))
+
+  // Self-heal stale bookmarks if a project was deleted by someone else
+  if (isFirebaseConfigured && db) {
+    const staleIds = ids.filter((_, idx) => !results[idx])
+    if (staleIds.length > 0) {
+      await Promise.all(
+        staleIds.map((pid) => deleteDoc(doc(db, 'bookmarks', `${userId}_${pid}`)).catch(() => {}))
+      )
+    }
+  }
+
   return results.filter(Boolean)
 }
 

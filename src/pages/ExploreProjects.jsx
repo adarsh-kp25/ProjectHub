@@ -17,13 +17,14 @@ export default function ExploreProjects() {
   const [projects, setProjects] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
-
-  const [query, setQuery] = useState(searchParams.get('q') || '')
-  const [category, setCategory] = useState(searchParams.get('category') || 'all')
-  const [technology, setTechnology] = useState('all')
-  const [status, setStatus] = useState('all')
-  const [sortBy, setSortBy] = useState(searchParams.get('sort') || 'newest')
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE)
+
+  // Single source of truth: URL query parameters
+  const query = searchParams.get('q') || ''
+  const category = searchParams.get('category') || 'all'
+  const technology = searchParams.get('tech') || 'all'
+  const status = searchParams.get('status') || 'all'
+  const sortBy = searchParams.get('sort') || 'newest'
 
   useEffect(() => {
     let active = true
@@ -43,14 +44,16 @@ export default function ExploreProjects() {
     }
   }, [])
 
-  // Keep URL query params loosely synced when category/search changes
-  const handleCategoryChange = (nextCategory) => {
-    setCategory(nextCategory)
-    setVisibleCount(PAGE_SIZE)
+  const updateParam = (key, value, defaultValue = 'all') => {
     const next = new URLSearchParams(searchParams)
-    if (nextCategory === 'all') next.delete('category')
-    else next.set('category', nextCategory)
+    const trimmed = typeof value === 'string' ? value : ''
+    if (!trimmed || trimmed === defaultValue) {
+      next.delete(key)
+    } else {
+      next.set(key, trimmed)
+    }
     setSearchParams(next, { replace: true })
+    setVisibleCount(PAGE_SIZE)
   }
 
   const allTechnologies = useMemo(() => {
@@ -99,11 +102,6 @@ export default function ExploreProjects() {
   }, [projects, query, category, technology, status, sortBy])
 
   const clearFilters = () => {
-    setQuery('')
-    setCategory('all')
-    setTechnology('all')
-    setStatus('all')
-    setSortBy('newest')
     setVisibleCount(PAGE_SIZE)
     setSearchParams({}, { replace: true })
   }
@@ -134,20 +132,14 @@ export default function ExploreProjects() {
           <div className="filter-controls-row">
             <SearchBar
               value={query}
-              onChange={(val) => {
-                setQuery(val)
-                setVisibleCount(PAGE_SIZE)
-              }}
+              onChange={(val) => updateParam('q', val, '')}
               placeholder="Search by title, keyword, or creator..."
             />
 
             <select
               className="form-select"
               value={technology}
-              onChange={(e) => {
-                setTechnology(e.target.value)
-                setVisibleCount(PAGE_SIZE)
-              }}
+              onChange={(e) => updateParam('tech', e.target.value, 'all')}
               aria-label="Filter by technology"
             >
               <option value="all">All Technologies</option>
@@ -161,10 +153,7 @@ export default function ExploreProjects() {
             <select
               className="form-select"
               value={status}
-              onChange={(e) => {
-                setStatus(e.target.value)
-                setVisibleCount(PAGE_SIZE)
-              }}
+              onChange={(e) => updateParam('status', e.target.value, 'all')}
               aria-label="Filter by project status"
             >
               <option value="all">All Statuses</option>
@@ -178,7 +167,7 @@ export default function ExploreProjects() {
             <select
               className="form-select"
               value={sortBy}
-              onChange={(e) => setSortBy(e.target.value)}
+              onChange={(e) => updateParam('sort', e.target.value, 'newest')}
               aria-label="Sort projects"
             >
               <option value="newest">Sort: Newest</option>
@@ -197,7 +186,10 @@ export default function ExploreProjects() {
             </button>
           </div>
 
-          <CategoryFilter selected={category} onChange={handleCategoryChange} />
+          <CategoryFilter
+            selected={category}
+            onChange={(nextCategory) => updateParam('category', nextCategory, 'all')}
+          />
         </div>
 
         {loading ? (

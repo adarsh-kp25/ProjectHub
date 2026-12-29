@@ -315,7 +315,11 @@ export function readDemoDb() {
     const raw = localStorage.getItem(STORAGE_KEY)
     if (!raw) {
       const seed = buildSeedData()
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(seed))
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(seed))
+      } catch {
+        // Ignore storage write errors on seed read (e.g., strict private mode)
+      }
       return seed
     }
     return JSON.parse(raw)
@@ -325,18 +329,37 @@ export function readDemoDb() {
 }
 
 export function writeDemoDb(db) {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(db))
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(db))
+  } catch (error) {
+    if (error?.name === 'QuotaExceededError' || error?.code === 22) {
+      throw new Error(
+        'Local Demo Mode storage is full. Try removing old demo projects or using a smaller image (under 400 KB).'
+      )
+    }
+    throw new Error(
+      'Could not save data in browser storage. Please check that cookies/storage are enabled and try again.'
+    )
+  }
 }
 
 export function getDemoSessionUid() {
-  return localStorage.getItem(SESSION_KEY)
+  try {
+    return localStorage.getItem(SESSION_KEY)
+  } catch {
+    return null
+  }
 }
 
 export function setDemoSessionUid(uid) {
-  if (uid) {
-    localStorage.setItem(SESSION_KEY, uid)
-  } else {
-    localStorage.removeItem(SESSION_KEY)
+  try {
+    if (uid) {
+      localStorage.setItem(SESSION_KEY, uid)
+    } else {
+      localStorage.removeItem(SESSION_KEY)
+    }
+  } catch {
+    // Ignore session persistence errors in restricted browsing modes
   }
 }
 

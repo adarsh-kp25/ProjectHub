@@ -66,7 +66,6 @@ export function AuthProvider({ children }) {
               userProfile || {
                 uid: firebaseUser.uid,
                 displayName: firebaseUser.displayName || 'Student',
-                email: firebaseUser.email || '',
                 photoURL: firebaseUser.photoURL || '',
                 skills: [],
                 interests: [],
@@ -76,7 +75,6 @@ export function AuthProvider({ children }) {
             setProfile({
               uid: firebaseUser.uid,
               displayName: firebaseUser.displayName || 'Student',
-              email: firebaseUser.email || '',
               photoURL: firebaseUser.photoURL || '',
               skills: [],
               interests: [],

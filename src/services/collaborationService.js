@@ -10,6 +10,7 @@ import {
   query,
   where,
   orderBy,
+  writeBatch,
   serverTimestamp,
 } from 'firebase/firestore'
 import { db, isFirebaseConfigured } from './firebase'
@@ -78,6 +79,7 @@ export async function createOpportunity(data, user) {
     const ref = await addDoc(collection(db, 'collaborationPosts'), {
       ...payload,
       createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
     })
     return { id: ref.id, ...payload, createdAt: new Date().toISOString() }
   }
@@ -88,10 +90,52 @@ export async function createOpportunity(data, user) {
     ...payload,
     isDemo: true,
     createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
   }
   demo.collaborationPosts.unshift(record)
   writeDemoDb(demo)
   return record
+}
+
+export async function updateOpportunity(opportunityId, data, currentUserId) {
+  if (!currentUserId) throw new Error('You must be signed in to edit this opportunity.')
+
+  const existing = await getOpportunityById(opportunityId)
+  if (!existing) throw new Error('Opportunity not found.')
+  if (existing.ownerId !== currentUserId) {
+    throw new Error('Only the opportunity owner can edit this opportunity.')
+  }
+
+  const updates = {
+    title: String(data.title || '').trim(),
+    description: String(data.description || '').trim(),
+    category: String(data.category || '').trim(),
+    requiredSkills: Array.isArray(data.requiredSkills) ? data.requiredSkills : [],
+    teamSize: Math.max(1, Math.min(20, Number(data.teamSize) || 1)),
+    additionalInfo: String(data.additionalInfo || '').trim(),
+    status: data.status === 'closed' ? 'closed' : 'open',
+    ownerName: existing.ownerName || 'Student Creator',
+    ownerPhoto: existing.ownerPhoto || '',
+  }
+
+  if (isFirebaseConfigured && db) {
+    await updateDoc(doc(db, 'collaborationPosts', opportunityId), {
+      ...updates,
+      updatedAt: serverTimestamp(),
+    })
+    return getOpportunityById(opportunityId)
+  }
+
+  const demo = readDemoDb()
+  const idx = demo.collaborationPosts.findIndex((p) => p.id === opportunityId)
+  if (idx === -1) throw new Error('Opportunity not found.')
+  demo.collaborationPosts[idx] = {
+    ...demo.collaborationPosts[idx],
+    ...updates,
+    updatedAt: new Date().toISOString(),
+  }
+  writeDemoDb(demo)
+  return demo.collaborationPosts[idx]
 }
 
 export async function updateOpportunityStatus(opportunityId, status, currentUserId) {
@@ -103,7 +147,10 @@ export async function updateOpportunityStatus(opportunityId, status, currentUser
   const nextStatus = status === 'closed' ? 'closed' : 'open'
 
   if (isFirebaseConfigured && db) {
-    await updateDoc(doc(db, 'collaborationPosts', opportunityId), { status: nextStatus })
+    await updateDoc(doc(db, 'collaborationPosts', opportunityId), {
+      status: nextStatus,
+      updatedAt: serverTimestamp(),
+    })
     return { ...existing, status: nextStatus }
   }
 
@@ -111,6 +158,7 @@ export async function updateOpportunityStatus(opportunityId, status, currentUser
   const idx = demo.collaborationPosts.findIndex((p) => p.id === opportunityId)
   if (idx === -1) throw new Error('Opportunity not found.')
   demo.collaborationPosts[idx].status = nextStatus
+  demo.collaborationPosts[idx].updatedAt = new Date().toISOString()
   writeDemoDb(demo)
   return demo.collaborationPosts[idx]
 }
@@ -123,7 +171,17 @@ export async function deleteOpportunity(opportunityId, currentUserId) {
   }
 
   if (isFirebaseConfigured && db) {
-    await deleteDoc(doc(db, 'collaborationPosts', opportunityId))
+    const reqQuery = query(
+      collection(db, 'collaborationRequests'),
+      where('opportunityId', '==', opportunityId),
+      where('opportunityOwnerId', '==', currentUserId)
+    )
+    const reqSnap = await getDocs(reqQuery)
+
+    const batch = writeBatch(db)
+    reqSnap.docs.forEach((d) => batch.delete(d.ref))
+    batch.delete(doc(db, 'collaborationPosts', opportunityId))
+    await batch.commit()
     return true
   }
 
@@ -234,12 +292,12 @@ export async function createJoinRequest(opportunity, requester, message = '') {
 
   const payload = {
     opportunityId: opportunity.id,
-    opportunityTitle: opportunity.title,
+    opportunityTitle: String(opportunity.title || '').slice(0, 120),
     opportunityOwnerId: opportunity.ownerId,
     requesterId: requester.uid,
-    requesterName: requester.displayName || 'Student',
-    requesterSkills: Array.isArray(requester.skills) ? requester.skills : [],
-    message: String(message || '').trim(),
+    requesterName: String(requester.displayName || 'Student').slice(0, 100),
+    requesterSkills: Array.isArray(requester.skills) ? requester.skills.slice(0, 40) : [],
+    message: String(message || '').trim().slice(0, 1000),
     status: 'pending',
   }
 
@@ -258,8 +316,7 @@ export async function createJoinRequest(opportunity, requester, message = '') {
     writeDemoDb(demo)
   }
 
-  // Send real in-app notification to opportunity owner
-  await createNotification({
+  const notifyResult = await createNotification({
     userId: opportunity.ownerId,
     actorId: requester.uid,
     type: 'collaboration_request',
@@ -268,7 +325,44 @@ export async function createJoinRequest(opportunity, requester, message = '') {
     link: `/teammates/${opportunity.id}`,
   })
 
-  return { id: reqId, ...payload, createdAt: new Date().toISOString() }
+  return {
+    id: reqId,
+    ...payload,
+    createdAt: new Date().toISOString(),
+    notificationSent: Boolean(notifyResult?.sent),
+  }
+}
+
+export async function deleteJoinRequest(requestId, currentUserId) {
+  if (!requestId || !currentUserId) throw new Error('You must be signed in to withdraw a request.')
+
+  if (isFirebaseConfigured && db) {
+    const ref = doc(db, 'collaborationRequests', requestId)
+    const snap = await getDoc(ref)
+    if (!snap.exists()) return true
+    const data = snap.data()
+    if (data.requesterId !== currentUserId) {
+      throw new Error('You can only withdraw your own join request.')
+    }
+    if (data.status !== 'pending') {
+      throw new Error('Only pending join requests can be withdrawn.')
+    }
+    await deleteDoc(ref)
+    return true
+  }
+
+  const demo = readDemoDb()
+  const found = demo.collaborationRequests.find((r) => r.id === requestId)
+  if (!found) return true
+  if (found.requesterId !== currentUserId) {
+    throw new Error('You can only withdraw your own join request.')
+  }
+  if (found.status !== 'pending') {
+    throw new Error('Only pending join requests can be withdrawn.')
+  }
+  demo.collaborationRequests = demo.collaborationRequests.filter((r) => r.id !== requestId)
+  writeDemoDb(demo)
+  return true
 }
 
 export async function respondToRequest(request, action, currentUser) {
@@ -294,7 +388,7 @@ export async function respondToRequest(request, action, currentUser) {
     writeDemoDb(demo)
   }
 
-  await createNotification({
+  const notifyResult = await createNotification({
     userId: request.requesterId,
     actorId: currentUser.uid,
     type: action === 'accepted' ? 'request_accepted' : 'request_rejected',
@@ -306,5 +400,9 @@ export async function respondToRequest(request, action, currentUser) {
     link: `/teammates/${request.opportunityId}`,
   })
 
-  return { ...request, status: action }
+  return {
+    ...request,
+    status: action,
+    notificationSent: Boolean(notifyResult?.sent),
+  }
 }
